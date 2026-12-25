@@ -1,0 +1,99 @@
+version: 1
+defaults:
+  timeout_s: 30
+  max_output_bytes: 40000
+  additional_properties: false
+
+paths:
+  root: "${REPO_PATH}"
+  read_deny_file: .aiexclude        # loaded from base_sha
+  follow_symlinks: false
+  write_deny:
+    - ".github/**"
+    - "AGENTS.md"
+    - ".aiexclude"
+    - "skills.yaml"
+    - "Dockerfile*"
+    - "**/*.lock"
+    - "**/requirements*.txt"
+    - "**/pyproject.toml"
+    - "**/package*.json"
+    - "**/migrations/**"
+    - "**/conftest.py"
+    - "**/pytest.ini"
+    - "**/setup.cfg"
+    - "**/tox.ini"
+
+skills:
+  read_file:
+    description: Read a line range from one text file.
+    states: [triage, reproduce, patch]
+    input:
+      type: object
+      required: [path]
+      properties:
+        path: {type: string, maxLength: 300}
+        start_line: {type: integer, minimum: 1, default: 1}
+        max_lines: {type: integer, minimum: 1, maximum: 400, default: 200}
+    guards: [inside_root, not_excluded, not_binary, redact_secrets]
+
+  search_code:
+    description: Literal or regex search across allowed files.
+    states: [triage, reproduce, patch]
+    input:
+      type: object
+      required: [query]
+      properties:
+        query: {type: string, minLength: 2, maxLength: 200}
+        glob: {type: string, maxLength: 100}
+        regex: {type: boolean, default: false}
+        max_results: {type: integer, maximum: 50, default: 20}
+    guards: [not_excluded, no_shell, redact_secrets]
+
+  apply_patch:
+    description: Apply a unified diff in a scratch worktree.
+    states: [reproduce, patch]
+    input:
+      type: object
+      required: [diff, kind]
+      properties:
+        diff: {type: string, maxLength: 60000}
+        kind: {enum: [test, fix]}
+    guards:
+      - git_apply_check
+      - inside_root
+      - write_deny
+      - max_files: 5
+      - max_changed_lines: 200
+      - test_kind_only_creates_files_under: tests/
+      - fix_kind_cannot_touch: tests/
+      - no_binary_no_mode_change_no_symlink
+
+  run_tests:
+    description: Run an approved quality command in the sandbox.
+    states: [reproduce, patch, verify]
+    timeout_s: 300
+    input:
+      type: object
+      required: [suite]
+      properties:
+        suite: {enum: [target, all, lint, format, types]}
+        node_id: {type: string, pattern: "^tests/[A-Za-z0-9_./:-]+$"}
+    commands:
+      target: [pytest, -q, "{node_id}"]
+      all: [pytest, -q]
+      lint: [ruff, check, .]
+      format: [ruff, format, --check, .]
+      types: [mypy, src]
+    guards: [sandbox_only, argv_only, no_network, empty_secret_env]
+
+  post_comment:
+    description: Publish the final report. Never exposed to the model.
+    states: [ready]
+    caller: publisher_only
+    input:
+      type: object
+      required: [run_id]
+      properties:
+        run_id: {type: string}
+    guards: [head_sha_unchanged, secret_scan, one_comment_per_run]

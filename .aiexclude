@@ -1,0 +1,55 @@
+# Secrets and credentials
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+*.crt
+id_rsa*
+id_ed25519*
+**/secrets/
+**/.aws/
+**/.ssh/
+**/*credentials*.json
+**/*service-account*.json
+.npmrc
+.pypirc
+.netrc
+
+# Infrastructure state and data
+*.tfstate
+*.tfstate.*
+*.tfvars
+*.sqlite
+*.sqlite3
+*.db
+*.dump
+data/
+**/fixtures/private/
+
+# Dependencies and build output
+.git/
+.venv/
+venv/
+node_modules/
+dist/
+build/
+__pycache__/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+coverage/
+htmlcov/
+
+# Large or binary files
+*.min.js
+*.map
+*.png
+*.jpg
+*.jpeg
+*.gif
+*.pdf
+*.zip
+*.tar.gz
+*.log
