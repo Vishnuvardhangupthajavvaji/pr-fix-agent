@@ -1,0 +1,83 @@
+name: PR Fix
+
+on:
+  pull_request_target:
+    types: [labeled]
+  workflow_dispatch:
+    inputs:
+      pr-number:
+        required: true
+        type: string
+      base-sha:
+        required: false
+        type: string
+      head-sha:
+        required: false
+        type: string
+      task:
+        required: false
+        type: string
+
+jobs:
+  analyze:
+    if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'agent-fix'
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha || inputs.base-sha || github.sha }}
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install .
+      - name: Build base sandbox image
+        run: docker build --tag pr-fix-sandbox --file docker/sandbox.Dockerfile .
+      - name: Analyze pull request
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          PR_FIX_BASE_SHA: ${{ github.event.pull_request.base.sha || inputs.base-sha || github.sha }}
+          PR_FIX_HEAD_SHA: ${{ github.event.pull_request.head.sha || inputs.head-sha || github.sha }}
+          PR_FIX_TASK: ${{ github.event.pull_request.title || inputs.task || 'manual run' }}
+        run: >-
+          python -m agent.cli analyze
+          --repo "$GITHUB_WORKSPACE"
+          --base-sha "$PR_FIX_BASE_SHA"
+          --head-sha "$PR_FIX_HEAD_SHA"
+          --task "$PR_FIX_TASK"
+          --output run-report.json
+          --image pr-fix-sandbox
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pr-fix-run-report
+          path: run-report.json
+
+  publish:
+    needs: analyze
+    permissions:
+      pull-requests: write
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha || inputs.base-sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install .
+      - uses: actions/download-artifact@v4
+        with:
+          name: pr-fix-run-report
+          path: artifact
+      - name: Publish report
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: >-
+          python -m agent.cli publish
+          --artifact artifact/run-report.json
+          --owner "${{ github.repository_owner }}"
+          --repo "${{ github.event.repository.name }}"
+          --pr-number "${{ github.event.pull_request.number || inputs.pr-number }}"
