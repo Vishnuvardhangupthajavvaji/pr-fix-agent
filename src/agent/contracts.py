@@ -1,6 +1,7 @@
 from enum import StrEnum
 from pathlib import Path
 from typing import Any, Protocol
+
 from pydantic import BaseModel, Field
 
 
@@ -72,12 +73,15 @@ class VerificationResult(BaseModel):
 
     @property
     def verified(self) -> bool:
-        return all((self.reproduced, self.target_passed,
-                    self.suite_passed, self.lint_passed))
+        return all(
+            (self.reproduced, self.target_passed, self.suite_passed, self.lint_passed)
+        )
 
 
 class Verifier(Protocol):
-    def verify(self, ctx: RunContext, fix_diff: str, test_diff: str) -> VerificationResult: ...
+    def verify(
+        self, ctx: RunContext, fix_diff: str, test_diff: str
+    ) -> VerificationResult: ...
 
 
 class RunReport(BaseModel):
