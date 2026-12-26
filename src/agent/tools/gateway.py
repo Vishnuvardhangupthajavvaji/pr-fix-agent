@@ -12,7 +12,7 @@ from pydantic import ValidationError
 
 from agent.contracts import ErrorCode, RunContext, RunState, Sandbox, ToolResult
 from agent.policy.redact import redact
-from agent.tools import apply_patch, read_file, run_tests, search_code
+from agent.tools import apply_patch, git_diff, read_file, run_tests, search_code
 
 _LOG = logging.getLogger(__name__)
 
@@ -50,7 +50,13 @@ class Gateway:
     ) -> ToolResult:
         """Validate and run a tool, returning structured errors rather than exceptions."""
         skills = self.config["skills"]
-        if name not in {"read_file", "search_code", "apply_patch", "run_tests"}:
+        if name not in {
+            "read_file",
+            "search_code",
+            "apply_patch",
+            "run_tests",
+            "git_diff",
+        }:
             return ToolResult(
                 ok=False, error=ErrorCode.INVALID_ARGS, message="unknown tool"
             )
@@ -61,7 +67,9 @@ class Gateway:
                 message="tool not allowed in state",
             )
         try:
-            if name == "read_file":
+            if name == "git_diff":
+                data = git_diff.execute(ctx, git_diff.DiffArgs.model_validate(args))
+            elif name == "read_file":
                 data = read_file.execute(ctx, read_file.ReadArgs.model_validate(args))
             elif name == "search_code":
                 data = search_code.execute(

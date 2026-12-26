@@ -25,6 +25,14 @@ paths:
     - "**/tox.ini"
 
 skills:
+  git_diff:
+    description: Read the redacted PR diff for allowed paths.
+    states: [triage, reproduce, patch]
+    input:
+      type: object
+      properties: {}
+    guards: [not_excluded, no_shell, redact_secrets]
+
   read_file:
     description: Read a line range from one text file.
     states: [triage, reproduce, patch]

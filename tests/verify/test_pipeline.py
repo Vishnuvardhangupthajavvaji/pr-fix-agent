@@ -78,4 +78,9 @@ def test_baseline_failure_prevents_verification() -> None:
     outcome = verifier.verify(context(Path.cwd()), fix, test)
     assert outcome.reproduced and outcome.target_passed
     assert not outcome.suite_passed and not outcome.lint_passed
-    assert fake.calls.count(["pytest", "-q", "tests/new_case.py"]) == 4
+    assert (
+        fake.calls.count(
+            ["pytest", "-q", "-o", "cache_dir=/tmp/pytest_cache", "tests/new_case.py"]
+        )
+        == 4
+    )

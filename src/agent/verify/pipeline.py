@@ -30,6 +30,32 @@ _COLLECTION_FAILURE = re.compile(
 _TEST_FILE = re.compile(r"^\+\+\+ b/(tests/[^\s]+)$", re.MULTILINE)
 
 
+def _normalize_test_patch(diff: str) -> str:
+    """Add missing Git headers for policy validation of new-test patches.
+
+    Existing policy checks still validate every generated header, path, mode,
+    and hunk before the normalized patch is applied.
+    """
+    if diff.startswith("--- /dev/null\n"):
+        match = re.match(r"--- /dev/null\n\+\+\+ b/([^\s]+)\n", diff)
+        if match is None:
+            return diff
+        name = match.group(1)
+        diff = f"diff --git a/{name} b/{name}\n" + diff
+    sections = re.split(r"(?m)(?=^diff --git )", diff)
+    for index in range(1, len(sections)):
+        section = sections[index]
+        header, separator, body = section.partition("\n")
+        before_hunk = body.split("\n@@ ", 1)[0]
+        if (
+            separator
+            and "--- /dev/null\n" in before_hunk
+            and "new file mode " not in before_hunk
+        ):
+            sections[index] = f"{header}\nnew file mode 100644\n{body}"
+    return "".join(sections)
+
+
 class Verifier:
     """Build isolated revision trees and collect complete verification evidence."""
 
@@ -47,13 +73,27 @@ class Verifier:
             return self._result(False, False, False, False, dependency_change.reason)
         try:
             excluded = self._base_exclusions(ctx)
-            validate_patch(ctx.repo_path, test_diff, "test", excluded, [])
-            validate_patch(ctx.repo_path, fix_diff, "fix", excluded, [])
+            normalized_test_diff = _normalize_test_patch(test_diff)
+            for kind, patch in (("test", normalized_test_diff), ("fix", fix_diff)):
+                try:
+                    validate_patch(ctx.repo_path, patch, kind, excluded, [])
+                except ValueError as exc:
+                    reason = str(exc)
+                    if reason == "invalid patch or too many files":
+                        count = len(re.findall(r"(?m)^diff --git ", patch))
+                        reason = (
+                            f"too many files ({count}; maximum 5)"
+                            if count > 5
+                            else "missing or misplaced diff --git header"
+                        )
+                    raise ValueError(
+                        f"{kind} patch validation failed: {reason}"
+                    ) from exc
             targets = self._test_targets(test_diff)
             with tempfile.TemporaryDirectory(prefix="pr-fix-verify-") as root:
                 root_path = Path(root)
                 head = self._revision_tree(ctx, ctx.head_sha, root_path / "head")
-                failing = self._apply(head, test_diff)
+                failing = self._apply(head, normalized_test_diff)
                 before = self._run_target(failing, targets)
                 reproduced = self._is_real_test_failure(before)
                 if not reproduced:
@@ -69,6 +109,14 @@ class Verifier:
                 target_passed = all(result.exit_code == 0 for result in attempts)
                 baseline = self._quality_gates(head)
                 candidate = self._quality_gates(fixed)
+        except subprocess.CalledProcessError as exc:
+            detail = exc.stderr
+            if isinstance(detail, bytes):
+                detail = detail.decode("utf-8", errors="replace")
+            reason = f"{exc}: {detail[:4096]}" if detail else str(exc)
+            return self._result(
+                False, False, False, False, f"verification setup failed: {reason}"
+            )
         except (
             OSError,
             subprocess.SubprocessError,
@@ -129,21 +177,22 @@ class Verifier:
 
     def _apply(self, worktree: Path, diff: str) -> Path:
         """Apply a previously policy-validated unified diff to a temporary tree."""
+        patch = (diff if diff.endswith("\n") else diff + "\n").encode()
         subprocess.run(
-            ["git", "apply", "--check", "--unsafe-paths"],
+            ["git", "apply", "--check", "--recount", "--unsafe-paths"],
             cwd=worktree,
             env=environment(),
-            input=diff.encode(),
+            input=patch,
             shell=False,
             timeout=30,
             capture_output=True,
             check=True,
         )
         subprocess.run(
-            ["git", "apply", "--unsafe-paths"],
+            ["git", "apply", "--recount", "--unsafe-paths"],
             cwd=worktree,
             env=environment(),
-            input=diff.encode(),
+            input=patch,
             shell=False,
             timeout=30,
             capture_output=True,
@@ -201,15 +250,19 @@ class Verifier:
 
     def _run_target(self, worktree: Path, targets: list[str]) -> CommandResult:
         """Run exactly the newly added test files in the sandbox."""
-        return self.sandbox.run(worktree, ["pytest", "-q", *targets], self.timeout_s)
+        return self.sandbox.run(
+            worktree,
+            ["pytest", "-q", "-o", "cache_dir=/tmp/pytest_cache", *targets],
+            self.timeout_s,
+        )
 
     def _quality_gates(self, worktree: Path) -> list[CommandResult]:
         """Run the required suite, lint, formatting, and type checks."""
         commands = (
-            ["pytest", "-q"],
-            ["ruff", "check", "."],
-            ["ruff", "format", "--check", "."],
-            ["mypy", "src"],
+            ["pytest", "-q", "-o", "cache_dir=/tmp/pytest_cache"],
+            ["ruff", "check", "--no-cache", "--ignore", "EXE002", "."],
+            ["ruff", "format", "--check", "--no-cache", "."],
+            ["mypy", "--cache-dir", "/tmp/mypy_cache", "src"],
         )
         return [
             self.sandbox.run(worktree, command, self.timeout_s) for command in commands

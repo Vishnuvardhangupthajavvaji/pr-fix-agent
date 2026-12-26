@@ -1,6 +1,7 @@
 """Gemini implementation of the provider-neutral LLM client."""
 
 import os
+import sys
 import time
 from typing import Any
 
@@ -28,7 +29,7 @@ class GeminiClient:
         messages: list[dict[str, str]],
         tool_schemas: list[dict[str, Any]],
     ) -> LLMResponse:
-        """Generate content, retrying only 429 and 5xx provider errors.
+        """Generate content, retrying timeouts and transient provider errors.
 
         Raises: RuntimeError for a safety/refusal response or non-retriable provider error.
         """
@@ -37,7 +38,10 @@ class GeminiClient:
             from google.genai import types
         except ImportError as error:
             raise RuntimeError("google-genai is not installed") from error
-        client = genai.Client(api_key=self.api_key)
+        model = os.environ.get("PR_FIX_MODEL") or model
+        client = genai.Client(
+            api_key=self.api_key, http_options=types.HttpOptions(timeout=120_000)
+        )
         system_messages = [m["content"] for m in messages if m["role"] == "system"]
         contents = [
             types.Content(
@@ -56,7 +60,8 @@ class GeminiClient:
             if declarations
             else None,
         )
-        for attempt in range(self.retries):
+        attempts = min(self.retries, 3)
+        for attempt in range(attempts):
             try:
                 response = client.models.generate_content(
                     model=model, contents=contents, config=config
@@ -68,10 +73,22 @@ class GeminiClient:
                 status = getattr(error, "status_code", None)
                 if status is None:
                     status = getattr(error, "code", None)
-                retriable = status == 429 or (isinstance(status, int) and status >= 500)
-                if not retriable or attempt + 1 == self.retries:
-                    raise RuntimeError("Gemini request failed") from error
-                time.sleep(min(2**attempt, 4))
+                retriable = (
+                    isinstance(error, TimeoutError)
+                    or any(
+                        base.__name__ == "TimeoutException"
+                        and base.__module__.split(".")[0] in {"httpx", "httpx2"}
+                        for base in type(error).__mro__
+                    )
+                    or status in (429, 503, 504)
+                )
+                if not retriable or attempt + 1 == attempts:
+                    raise RuntimeError(
+                        f"Gemini request failed ({model}): {error}"
+                    ) from error
+                delay = 2 ** (attempt + 1)
+                print(f"PR-Fix: Gemini retry in {delay}s", file=sys.stderr, flush=True)
+                time.sleep(delay)
         raise RuntimeError("Gemini retry loop exhausted")
 
     def _normalize(self, response: Any) -> LLMResponse:

@@ -75,7 +75,7 @@ def main(
 def _orchestrator(repo: Path, skills: Path, image: str) -> Orchestrator:
     """Wire production analysis collaborators using one constrained sandbox."""
     sandbox = DockerSandbox(image)
-    Gateway(sandbox, skills)
+    gateway = Gateway(sandbox, skills)
     return Orchestrator(
         GeminiClient(),
         Verifier(sandbox),
@@ -87,6 +87,7 @@ def _orchestrator(repo: Path, skills: Path, image: str) -> Orchestrator:
                 "gemini-4-hydrogen": (0.0, 0.0),
             }
         ),
+        gateway=gateway,
     )
 
 
