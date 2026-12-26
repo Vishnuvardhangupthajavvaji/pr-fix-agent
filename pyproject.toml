@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "pr-fix-agent"
 version = "0.1.0"
-dependencies = ["pydantic", "pyyaml", "pathspec", "pytest", "ruff", "mypy", "types-PyYAML"]
+dependencies = ["pydantic", "pyyaml", "pathspec", "pytest", "ruff", "mypy", "types-PyYAML", "google-genai"]
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]
