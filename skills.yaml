@@ -4,6 +4,15 @@ defaults:
   max_output_bytes: 40000
   additional_properties: false
 
+triage_guidance: >-
+  Ordinary files under src/ and tests/, including newly created files, are
+  allowed and should not be classified as forbidden merely for their location.
+  Existing tests must not be edited; all denied and excluded paths still apply.
+  Escalate actual forbidden paths such as .github/workflows/, .env, secrets,
+  CI/deploy configs, security-sensitive changes, and genuinely ambiguous or
+  unfixable tasks. The triage response uses fixable: false for human review;
+  it does not include a requires_human field.
+
 paths:
   root: "${REPO_PATH}"
   read_deny_file: .aiexclude        # loaded from base_sha

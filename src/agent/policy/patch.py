@@ -15,6 +15,11 @@ def validate_patch(
     """Reject unsafe git patches; raise ValueError for unsupported or forbidden edits."""
     if kind not in {"test", "fix"} or len(diff) > 60000:
         raise ValueError("invalid patch kind or size")
+    if diff.startswith("--- a/"):
+        match = re.match(r"--- a/([^\r\n\t]+)\r?\n\+\+\+ b/([^\r\n\t]+)\r?\n", diff)
+        if match:
+            old, new = match.groups()
+            diff = f"diff --git {shlex.quote('a/' + old)} {shlex.quote('b/' + new)}\n{diff}"
     sections = re.split(r"(?m)(?=^diff --git )", diff)
     if not sections or sections[0] or len(sections) < 2 or len(sections) - 1 > 5:
         raise ValueError("invalid patch or too many files")

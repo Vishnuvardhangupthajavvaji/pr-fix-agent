@@ -20,7 +20,7 @@ from agent.tools.gateway import Gateway
 
 MODEL_IDS = {
     "triage": "gemini-3.5-flash-lite",
-    "patch": "gemini-3.8-flash",
+    "patch": "gemini-3.5-flash-lite",
     "escalate": "gemini-4-hydrogen",
 }
 
@@ -56,7 +56,7 @@ class _Triage(BaseModel):
     model_config = ConfigDict(extra="forbid")
     fixable: bool
     category: str = Field(min_length=1)
-    risk: Literal["low", "medium", "high"]
+    risk: Literal["low", "medium", "high", "critical"]
     evidence: str = Field(min_length=1)
 
 
@@ -168,7 +168,7 @@ class Orchestrator:
             state = RunState.TRIAGE
             with _progress("TRIAGE - calling Gemini"):
                 triage = self._triage(ctx, pr_diff)
-            if not triage.fixable or triage.risk == "high":
+            if not triage.fixable or triage.risk in {"high", "critical"}:
                 self._transition(state, RunState.ESCALATED)
                 state = RunState.ESCALATED
                 summary = f"triage requires human review: {triage.evidence}"
@@ -244,7 +244,15 @@ class Orchestrator:
         """Ask the triage model for a strict JSON decision."""
         response = self._complete(
             MODEL_IDS["triage"],
-            "Triage the PR. Return JSON with fixable, category, risk, evidence.",
+            "Triage the PR. Return JSON with fixable, category, risk, evidence. "
+            "Ordinary files under src/ and tests/, including newly created files, "
+            "are allowed and are not forbidden merely because of their location. "
+            "Apply the existing policy exceptions: never edit existing tests, "
+            "denied files, or excluded paths. Set fixable: false when human review "
+            "is needed for actual forbidden paths such as .github/workflows/, "
+            ".env, secrets or CI/deploy configs, security-sensitive changes, "
+            "or genuinely ambiguous or unfixable tasks. Do not add a "
+            "requires_human field to the response.",
             f"{ctx.task}\nPR diff:\n{pr_diff}",
         )
         return _Triage.model_validate_json(_strip_fence(response.text).strip())
@@ -260,6 +268,8 @@ class Orchestrator:
                 " For example, use --- /dev/null and +++ b/tests/test_repro.py."
                 " Follow Ruff formatting: use two blank lines between imports and"
                 " top-level def functions, and include a trailing newline."
+                " Do not add an extra blank line at the end of the file (end"
+                " immediately after the final statement with a single newline)."
             )
         else:
             instruction += (

@@ -83,7 +83,6 @@ def _orchestrator(repo: Path, skills: Path, image: str) -> Orchestrator:
         Budget(
             prices={
                 "gemini-3.5-flash-lite": (0.0, 0.0),
-                "gemini-3.8-flash": (0.0, 0.0),
                 "gemini-4-hydrogen": (0.0, 0.0),
             }
         ),
